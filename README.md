@@ -2,7 +2,8 @@
 
 Browser games by jpgrmsandoval, served at https://play.jpgrms.com/.
 This repository holds only the built files that the website serves;
-the source code is kept elsewhere.
+the source code is kept elsewhere. `index.html` (with `images/`) is the
+games page at the site's root; each game has its own folder.
 
 | Game | Play | Bug reports |
 |---|---|---|
