@@ -10,8 +10,8 @@
 //   game records on its window closing.
 // - Touch screens: the fixed four-way pad and FIRE in the side strips
 //   during play, pause top left, taps on the screen for menus, the
-//   device's keyboard for the name; held upright the game pauses and
-//   asks to turn the phone sideways.
+//   device's keyboard for the name, typed upright. After the name the
+//   game goes sideways by itself (see "sideways" below).
 // - Installed (built site only): offline play and updates via sw.js.
 import * as config from "../sim/config.js";
 import * as controls from "../sim/controls.js";
@@ -31,8 +31,9 @@ const W = config.WINDOW_W;
 const H = config.WINDOW_H;
 const $ = (id) => document.getElementById(id);
 const canvas = $("screen");
+const stage = $("stage");
 const closeCard = $("close-card");
-const rotate = $("rotate");
+const flipBtn = $("flip");
 const dpad = $("dpad");
 const fire = $("fire");
 const pauseBtn = $("pause");
@@ -103,6 +104,79 @@ if (navigator.locks)
     void navigator.locks.request("battle-tank-masters/pending", recordLeftOver);
 else
     void recordLeftOver();
+// ---- sideways ----
+// Phones start upright (the name is typed on the device's keyboard,
+// which can't turn), but the game is played sideways - and auto-rotate
+// may be off, and in-app browsers may not turn at all. So, after the
+// name (owner's decision 2027-01-01, from a mockup):
+// - where the browser allows it (Chrome / Samsung Internet on Android),
+//   the page goes full screen and locks itself sideways (Screen
+//   Orientation API: a lock needs full screen or an installed app, and
+//   it overrides auto-rotate being off);
+// - otherwise, while the phone is upright the page turns its own
+//   picture a quarter turn (#stage), so the player only turns the phone;
+// - the flip button turns the picture the other way round.
+const FLIP_KEY = "battle-tank-masters/flip";
+let flipped = false;
+try {
+    flipped = localStorage.getItem(FLIP_KEY) === "1";
+}
+catch { /* no storage: not kept */ }
+function setFlipped(f) {
+    flipped = f;
+    try {
+        if (f)
+            localStorage.setItem(FLIP_KEY, "1");
+        else
+            localStorage.removeItem(FLIP_KEY);
+    }
+    catch { /* not kept */ }
+}
+let locked = false; // our sideways lock holds the screen
+let lockFailed = false; // this browser can't: turn the picture instead
+let wantLock = false; // asked for after the name, waiting for a gesture
+/** Full screen + sideways lock, at most once per name entry; needs a
+ *  user gesture (the one that finished the name, or the next one). */
+function tryLock() {
+    if (!wantLock || locked || lockFailed)
+        return;
+    const ua = navigator.userActivation;
+    if (ua && !ua.isActive)
+        return; // wait for the next tap or key
+    wantLock = false;
+    void lockSideways();
+}
+async function lockSideways() {
+    const o = screen.orientation;
+    if (!o || typeof o.lock !== "function") {
+        lockFailed = true;
+        return;
+    }
+    const el = document.documentElement;
+    let entered = false;
+    try {
+        if (!document.fullscreenElement && !standalone.matches && typeof el.requestFullscreen === "function") {
+            await el.requestFullscreen({ navigationUI: "hide" });
+            entered = true;
+        }
+        await o.lock(flipped ? "landscape-secondary" : "landscape");
+        locked = true;
+        layout();
+    }
+    catch {
+        lockFailed = true; // e.g. iPad: full screen yes, lock no - leave it
+        if (entered && document.fullscreenElement)
+            void document.exitFullscreen().catch(() => { });
+    }
+}
+document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && locked && !standalone.matches) {
+        locked = false; // the back gesture left full screen: the lock went too
+        layout();
+    }
+});
+addEventListener("pointerup", tryLock, true);
+addEventListener("keyup", tryLock, true);
 // ---- layout: the 796x576 screen scaled to fit ----
 // With touch controls, the battlefield (the screen's left part) is never
 // under the direction pad: phones keep the screen centred when the pad
@@ -111,21 +185,61 @@ else
 // tablets keep it centred with equal strips for the pad and FIRE.
 // Agreed with the owner and a Google AI Mode second opinion (Android's
 // large-screen letterboxing guidance: controls outside the play area).
+// Everything is laid out in #stage's own directions: turned, its width
+// is the phone's height, and the notch insets turn with it.
 let shownTouch = null;
 let shownNoPad = null;
+let turn = 0;
+let screenX = 0; // the canvas in #stage
+let screenY = 0;
+let scale = 1;
+function wantTurn() {
+    if (!touch.matches || !portrait.matches || game.g.state === "NAME_ENTRY")
+        return 0;
+    return flipped ? -90 : 90;
+}
 function layout() {
-    const w = innerWidth;
-    const h = innerHeight;
+    const was = turn;
+    turn = wantTurn();
+    if (turn !== was)
+        pauseIfPlaying(); // the picture moved under the player
+    const iw = innerWidth;
+    const ih = innerHeight;
+    const w = turn ? ih : iw;
+    const h = turn ? iw : ih;
+    stage.style.width = `${w}px`;
+    stage.style.height = `${h}px`;
+    // +90: the phone's top is on the player's left; -90: on the right
+    stage.style.transform = turn === 90 ? `translateX(${iw}px) rotate(90deg)`
+        : turn === -90 ? `translateY(${ih}px) rotate(-90deg)` : "";
+    document.body.classList.toggle("turned", turn !== 0 || locked);
+    const cs = getComputedStyle(safe);
+    const T = parseFloat(cs.paddingTop) || 0;
+    const R = parseFloat(cs.paddingRight) || 0;
+    const B = parseFloat(cs.paddingBottom) || 0;
+    const L = parseFloat(cs.paddingLeft) || 0;
+    const [sl, sr, st, sb] = turn === 90 ? [T, B, R, L] : turn === -90 ? [B, T, L, R] : [L, R, T, B];
+    const padSize = Math.min(150, h * 0.38);
+    const fireSize = Math.min(96, h * 0.26);
+    const st_ = stage.style;
+    st_.setProperty("--sl", `${sl}px`);
+    st_.setProperty("--sr", `${sr}px`);
+    st_.setProperty("--st", `${st}px`);
+    st_.setProperty("--sb", `${sb}px`);
+    st_.setProperty("--pad", `${padSize}px`);
+    st_.setProperty("--fire", `${fireSize}px`);
     let s = Math.min(w / W, h / H);
     let left = (w - W * s) / 2;
+    let top = (h - H * s) / 2;
     shownTouch = controls.touch;
     document.body.classList.toggle("touch", controls.touch);
-    if (controls.touch) {
-        const cs = getComputedStyle(safe);
-        const safeL = parseFloat(cs.paddingLeft) || 0;
-        const safeR = parseFloat(cs.paddingRight) || 0;
-        const padStrip = Math.max(12, safeL) + Math.min(150, h * 0.38) + 8; // as #dpad's CSS, + a gap
-        const fireStrip = Math.max(16, safeR) + Math.min(96, h * 0.26) + 8;
+    const uprightName = turn === 0 && touch.matches && portrait.matches;
+    if (uprightName) {
+        top = Math.max(12, st); // the name at the top, the keyboard below
+    }
+    else if (controls.touch) {
+        const padStrip = Math.max(12, sl) + padSize + 8; // as #dpad's CSS, + a gap
+        const fireStrip = Math.max(16, sr) + fireSize + 8;
         if (Math.min(w, h) >= 600) {
             const strip = Math.max(padStrip, fireStrip); // a tablet
             s = Math.min(h / H, (w - strip * 2) / W);
@@ -135,12 +249,26 @@ function layout() {
             s = Math.min(s, (w - padStrip) / W); // a phone too narrow to centre
             left = padStrip;
         }
+        top = (h - H * s) / 2;
     }
+    scale = Math.floor(W * s) / W;
+    screenX = Math.floor(left);
+    screenY = Math.floor(top);
     canvas.style.width = `${Math.floor(W * s)}px`;
     canvas.style.height = `${Math.floor(H * s)}px`;
-    canvas.style.marginLeft = `${Math.floor(left)}px`;
+    canvas.style.left = `${screenX}px`;
+    canvas.style.top = `${screenY}px`;
     document.body.style.setProperty("--s", String(s)); // the close card scales with the screen
     placeNameInput();
+}
+/** A point on the page, in #stage's own (perhaps turned) directions. */
+function toStage(cx, cy) {
+    const r = stage.getBoundingClientRect();
+    if (turn === 90)
+        return [cy - r.top, r.right - cx];
+    if (turn === -90)
+        return [r.bottom - cy, cx - r.left];
+    return [cx - r.left, cy - r.top];
 }
 // The name on touch screens: a real text box over the drawn name box, so
 // a tap opens the device's keyboard natively and input methods (Chinese,
@@ -177,18 +305,17 @@ canvas.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     if (!closeCard.hidden)
         return;
-    const r = canvas.getBoundingClientRect();
-    const x = Math.floor(((e.clientX - r.left) * W) / r.width);
-    const y = Math.floor(((e.clientY - r.top) * H) / r.height);
-    input.pushTap(x, y);
+    const [sx, sy] = toStage(e.clientX, e.clientY);
+    input.pushTap(Math.floor((sx - screenX) / scale), Math.floor((sy - screenY) / scale));
 });
 const MOVES = ["MOVE_UP", "MOVE_DOWN", "MOVE_LEFT", "MOVE_RIGHT"];
 function dpadAt(e) {
-    const r = dpad.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2);
-    const dy = e.clientY - (r.top + r.height / 2);
+    const [sx, sy] = toStage(e.clientX, e.clientY);
+    const size = dpad.offsetWidth;
+    const dx = sx - (dpad.offsetLeft + size / 2);
+    const dy = sy - (dpad.offsetTop + size / 2);
     let a = null;
-    if (Math.hypot(dx, dy) >= r.width * 0.12) {
+    if (Math.hypot(dx, dy) >= size * 0.12) {
         if (Math.abs(dx) >= Math.abs(dy))
             a = dx > 0 ? "MOVE_RIGHT" : "MOVE_LEFT";
         else
@@ -232,20 +359,26 @@ pauseBtn.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     input.pushKey("KeyP"); // P: pause in play, RESUME on the pause menu
 });
+// flip: pointerup, a user gesture (a new lock needs one)
+flipBtn.addEventListener("pointerdown", (e) => e.preventDefault());
+flipBtn.addEventListener("pointerup", (e) => {
+    e.preventDefault();
+    if (locked) {
+        const next = screen.orientation.type === "landscape-secondary" ? "landscape-primary" : "landscape-secondary";
+        setFlipped(next === "landscape-secondary");
+        void screen.orientation.lock(next).catch(() => { });
+    }
+    else {
+        setFlipped(!flipped);
+        layout();
+    }
+});
 document.addEventListener("contextmenu", (e) => e.preventDefault());
-// ---- pausing: page hidden, phone upright ----
+// ---- pausing: page hidden, picture turned ----
 function pauseIfPlaying() {
     if (game.g.state === "PLAYING")
         game.g.state = "PAUSED";
 }
-function checkRotate() {
-    const upright = touch.matches && portrait.matches;
-    rotate.hidden = !upright;
-    if (upright)
-        pauseIfPlaying();
-}
-portrait.addEventListener("change", checkRotate);
-checkRotate();
 // ---- the loop ----
 const target = new CanvasTarget(canvas);
 let now = 0.0;
@@ -254,8 +387,6 @@ let last = -1;
 let shownState = null;
 function step() {
     input.dispatch();
-    if (!rotate.hidden)
-        pauseIfPlaying();
     now += DT;
     main.frame(DT, now, input.keys);
 }
@@ -267,9 +398,14 @@ function draw() {
     render_frame(target, now, main.menu_index, main.remap_index);
     const s = game.g.state;
     if (s !== shownState) {
+        const fromName = shownState === "NAME_ENTRY";
         shownState = s; // the touch controls show in play only (CSS)
         document.body.dataset["state"] = s;
-        placeNameInput();
+        layout(); // the name is upright; the rest may turn
+        if (fromName && s !== "NAME_ENTRY" && touch.matches) {
+            wantLock = true; // the gesture that finished the name may still count
+            tryLock();
+        }
         if (s === "NAME_ENTRY")
             recordedOnHide = null; // a new run
         if (s !== "PLAYING") {
