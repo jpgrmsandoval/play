@@ -1,6 +1,6 @@
 // Copyright (c) 2026 jpgrms. All rights reserved.
 // Seeded random numbers (CLAUDE.md §51). The same Mulberry32 algorithm
-// and the same call semantics as tools/web-parity/prng.py, so a replay
+// and the same call semantics as python-reference:tools/web-parity/prng.py, so a replay
 // recorded from the Python game draws the identical sequence here.
 // Checked against Python's output in test/rng.test.ts.
 export class Mulberry32 {

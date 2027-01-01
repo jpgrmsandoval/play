@@ -3,7 +3,7 @@
 // rules read. Keep the values identical to the Python file (CLAUDE.md §51).
 // The TypeScript game's own version (its line starts at v5.0.0, §51);
 // shown on screen like the Python game's config.VERSION.
-export const VERSION = "5.1.4";
+export const VERSION = "6.0.0";
 export const TILE = 24;
 export const COLS = 24;
 export const ROWS = 24;

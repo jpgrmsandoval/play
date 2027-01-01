@@ -4,7 +4,7 @@
 // and set_alpha() (whole-surface alpha). Every blend below was matched
 // against real pygame 2.6.1 over millions of random pixels; combinations
 // the game never uses (and so were never checked) throw instead of
-// guessing. Checked frame for frame by `npm run parity` (draw vectors).
+// guessing. Checked frame for frame by the parity harness (python-reference tag) (draw vectors).
 //
 // Images are built once with these and cached (sprites, tiles, badges,
 // cards, overlays), as the Python game does (§30); the browser then

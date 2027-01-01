@@ -4,7 +4,7 @@
 // circle, filled ellipse, polygon. Only the branches the game reaches
 // are ported; the others throw. pygame.draw never blends: it writes the
 // colour (with its alpha on a SRCALPHA surface). Checked pixel for
-// pixel against real pygame by `npm run parity` (draw vectors).
+// pixel against real pygame by the parity harness (python-reference tag) (draw vectors).
 import { hline, mapColor, setAt } from "./surface.js";
 /** pygame.draw.rect(surface, color, rect, width=0, border_radius=0). */
 export function rect(s, color, r, width = 0, radius = 0) {
