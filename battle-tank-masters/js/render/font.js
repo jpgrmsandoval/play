@@ -17,6 +17,7 @@ let _measure_run = null;
  *  measured as the Python game would, a "?" per unknown character). */
 export function set_run_measure(f) {
     _measure_run = f;
+    _widths.clear();
 }
 export function metrics(size) {
     const m = FONT_METRICS[size];
@@ -24,13 +25,38 @@ export function metrics(size) {
         throw new Error(`font: no metrics for size ${size}`);
     return m;
 }
+/** Character -> its index in FONT_CHARS (a fixed table, built once:
+ *  searching the string per letter was a real cost in the desktop
+ *  build's interpreter). */
+const _INDEX = new Map([...FONT_CHARS].map((ch, i) => [ch, i]));
+const _UNKNOWN = _INDEX.get("?");
 export function glyph(m, ch) {
-    const i = FONT_CHARS.indexOf(ch);
-    const g = m.glyphs[i < 0 ? FONT_CHARS.indexOf("?") : i];
-    return g;
+    return m.glyphs[_INDEX.get(ch) ?? _UNKNOWN];
 }
+/** Widths already worked out, per size: text_width is a pure function
+ *  of (text, size) (set_run_measure, called once at start-up, clears
+ *  it), and the same texts are measured every frame. Live numbers make
+ *  new texts all the time, so at most _WIDTHS_PER_SIZE are kept per size
+ *  (oldest first out). */
+const _WIDTHS_PER_SIZE = 512;
+const _widths = new Map();
 /** pygame Font.size(text)[0]. */
 export function text_width(text, size) {
+    let sized = _widths.get(size);
+    if (!sized) {
+        sized = new Map();
+        _widths.set(size, sized);
+    }
+    let w = sized.get(text);
+    if (w === undefined) {
+        w = _text_width(text, size);
+        if (sized.size >= _WIDTHS_PER_SIZE)
+            sized.delete(sized.keys().next().value);
+        sized.set(text, w);
+    }
+    return w;
+}
+function _text_width(text, size) {
     if (_measure_run && foreign(text))
         return _measure_run(text, size);
     const m = metrics(size);

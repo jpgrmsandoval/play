@@ -140,8 +140,10 @@ export function draw_tile(s, r, tile, row, col, strike_dir = null) {
 // 255 lands exactly, and the corners show the floor beneath, as
 // drawing straight onto the screen does.
 const _tile_images = new Map();
+const _STRIKE_INDEX = { UP: 1, DOWN: 2, LEFT: 3, RIGHT: 4 };
 function _tile_image(tile, strike_dir) {
-    const k = `${tile}|${strike_dir}`;
+    // a number key (looked up for every wall tile every frame)
+    const k = tile * 8 + (strike_dir === null ? 0 : _STRIKE_INDEX[strike_dir]);
     let img = _tile_images.get(k);
     if (!img) {
         img = new Surface(config.TILE, config.TILE, true);
@@ -180,11 +182,14 @@ export function render(t) {
         throw new Error("level.render before build_static_background");
     t.blit(_static_bg, 0, 0);
     const T = config.TILE;
+    const brick = _tile_image(TileType.BRICK, null); // a strike shows on steel only
     for (let r = 0; r < config.ROWS; r++) {
         const row = level.grid[r];
         for (let c = 0; c < config.COLS; c++) {
             const tile = row[c];
-            if (tile === TileType.BRICK || tile === TileType.STEEL) {
+            if (tile === TileType.BRICK)
+                t.blit(brick, c * T, r * T);
+            else if (tile === TileType.STEEL) {
                 const dmg = level.steel_damage.get(level.key(r, c));
                 t.blit(_tile_image(tile, dmg ? dmg.strike_dir : null), c * T, r * T);
             }

@@ -26,12 +26,22 @@ const _sprite_cache = new Map();
 export function draw_tank(t, r, direction, body, turret, barrel_width = 4, muzzle_flare_width = 0) {
     t.blit(tank_image(direction, body, turret, barrel_width, muzzle_flare_width), r.x - _TANK_PAD, r.y - _TANK_PAD);
 }
+const _DIR_INDEX = { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3 };
+const _rgb = (c) => ((c[0] ?? 0) << 16) | ((c[1] ?? 0) << 8) | (c[2] ?? 0);
 export function tank_image(direction, body, turret, barrel_width = 4, muzzle_flare_width = 0) {
-    const key = `${direction}|${body.join()}|${turret.join()}|${barrel_width}|${muzzle_flare_width}`;
-    let img = _sprite_cache.get(key);
+    // keyed by numbers, not a built string: looked up for every tank every
+    // frame (colours are RGB - no tank colour has an alpha)
+    const outer = (_DIR_INDEX[direction] * 64 + barrel_width) * 64 + muzzle_flare_width;
+    let byColor = _sprite_cache.get(outer);
+    if (!byColor) {
+        byColor = new Map();
+        _sprite_cache.set(outer, byColor);
+    }
+    const inner = _rgb(body) * 0x1000000 + _rgb(turret);
+    let img = byColor.get(inner);
     if (!img) {
         img = _render_tank_image(direction, body, turret, barrel_width, muzzle_flare_width);
-        _sprite_cache.set(key, img);
+        byColor.set(inner, img);
     }
     return img;
 }

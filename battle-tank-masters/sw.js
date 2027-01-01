@@ -14,7 +14,7 @@
 //   unless the page asks it to take over (app.ts: only while nothing
 //   has been played or typed yet).
 
-const VERSION = "5.1.1-75300d6b08f1";
+const VERSION = "5.1.2-f2a7c8689261";
 const FILES = [
   "icons/apple-touch-icon.png",
   "icons/favicon-32.png",

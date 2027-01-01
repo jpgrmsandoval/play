@@ -76,7 +76,7 @@ function _draw_element_card(t, r, style, header_gap, grey, white, el) {
     font.draw_text_centered(t, el, centerx(r), emb_y + size + _ELEM_LABEL_GAP, 16, white);
 }
 function _draw_corner_info_card(t, grey) {
-    const text1 = "© 2026 jpgrms";
+    const text1 = "© 2026-2027 jpgrms";
     const text2 = `v${config.VERSION}`;
     const corner_w = Math.max(font.text_width(text1, 12), font.text_width(text2, 12));
     const gap = 16;
