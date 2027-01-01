@@ -8,6 +8,10 @@
 // - Text: each run (string, size, colour) is drawn once into its own
 //   small canvas - glyphs from the device's font, each placed at the
 //   Python game's pen positions (font_metrics.ts) - then drawImage'd.
+// - Small pictures are drawn from one big sheet (Atlas): in WebKit,
+//   drawing many different small canvases is slow (measured in the Tauri
+//   build: 17 small pictures took 2.0 of 3.0 ms a frame), drawing parts
+//   of one big canvas is not. Chrome: same speed either way.
 // Translucent pixels may differ by about 1 level from pygame (the canvas
 // premultiplies alpha); everything opaque is exact.
 import * as config from "../sim/config.js";
@@ -50,6 +54,48 @@ function measureRun(text, size) {
     }
     return w;
 }
+/** Pictures smaller than this area go on the sheet; the few big ones
+ *  (backgrounds, sidebar, overlay cards) keep their own canvas - they
+ *  were cheap to draw as they are. */
+const ATLAS_MAX_AREA = 257 * 256;
+const ATLAS_SIZE = 2048;
+/** One big sheet holding copies of the small pictures, placed in rows
+ *  as they are first drawn. When it is full it is cleared and refilled
+ *  as pictures are drawn again (the pictures themselves are kept), so
+ *  text runs that come and go (live numbers) never fill it for good. */
+class Atlas {
+    canvas = newCanvas(ATLAS_SIZE, ATLAS_SIZE);
+    ctx = context(this.canvas);
+    slots = new WeakMap();
+    gen = 0;
+    x = 0;
+    y = 0;
+    rowH = 0;
+    /** Draw src (small) at (dx, dy) on ctx, from the sheet. */
+    draw(ctx, src, dx, dy) {
+        const w = src.width;
+        const h = src.height;
+        let s = this.slots.get(src);
+        if (!s || s.gen !== this.gen) {
+            if (this.x + w > ATLAS_SIZE) {
+                this.x = 0;
+                this.y += this.rowH + 1;
+                this.rowH = 0;
+            }
+            if (this.y + h > ATLAS_SIZE) {
+                this.ctx.clearRect(0, 0, ATLAS_SIZE, ATLAS_SIZE);
+                this.gen++;
+                this.x = this.y = this.rowH = 0;
+            }
+            s = { gen: this.gen, x: this.x, y: this.y };
+            this.ctx.drawImage(src, s.x, s.y);
+            this.slots.set(src, s);
+            this.x += w + 1;
+            this.rowH = Math.max(this.rowH, h);
+        }
+        ctx.drawImage(this.canvas, s.x, s.y, w, h, dx, dy, w, h);
+    }
+}
 export class CanvasTarget {
     ctx;
     /** false: text is skipped (the pixel check against Python's frames,
@@ -59,6 +105,7 @@ export class CanvasTarget {
     styles = new Map();
     runs = new Map();
     fillStyle = -1;
+    atlas = new Atlas();
     constructor(canvas) {
         canvas.width = config.WINDOW_W;
         canvas.height = config.WINDOW_H;
@@ -81,6 +128,13 @@ export class CanvasTarget {
             this.images.set(img, c);
         }
         return c;
+    }
+    /** Copy a cached picture to the screen: small ones from the sheet. */
+    put(c, x, y) {
+        if (c.width * c.height < ATLAS_MAX_AREA)
+            this.atlas.draw(this.ctx, c, x, y);
+        else
+            this.ctx.drawImage(c, x, y);
     }
     color(c) {
         const key = ((c[0] ?? 0) << 16) | ((c[1] ?? 0) << 8) | (c[2] ?? 0);
@@ -107,16 +161,16 @@ export class CanvasTarget {
         const ctx = this.ctx;
         if (img.alpha !== null && img.alpha !== 255) {
             ctx.globalAlpha = img.alpha / 255;
-            ctx.drawImage(this.image(img), x, y);
+            this.put(this.image(img), x, y);
             ctx.globalAlpha = 1;
         }
         else {
-            ctx.drawImage(this.image(img), x, y);
+            this.put(this.image(img), x, y);
         }
     }
     shape(s) {
         if (s)
-            this.ctx.drawImage(this.image(s.img), s.x, s.y);
+            this.put(this.image(s.img), s.x, s.y);
     }
     rect(color, r, width = 0, radius = 0) {
         if (width === 0 && radius === 0) {
@@ -155,7 +209,7 @@ export class CanvasTarget {
                 runs.delete(runs.keys().next().value);
             runs.set(text, c);
         }
-        this.ctx.drawImage(c, x, y - (c.padY ?? 0));
+        this.put(c, x, y - (c.padY ?? 0));
     }
     /** The run as pygame's Font.render lays it out: the image's left edge
      *  is the leftmost glyph edge (or the pen start), the baseline at the
