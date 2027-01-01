@@ -81,8 +81,10 @@ export function listen(onBlockedInput, nameInput) {
         held.add(e.code);
         if (!e.repeat)
             queue.push({ k: "key", code: e.code });
-        // the typed character (TEXTINPUT repeats while held, as the OS does)
-        if ([...e.key].length === 1)
+        // the typed character (TEXTINPUT repeats while held, as the OS does),
+        // only while typing is on - decided now, when the key is pressed, as
+        // SDL does, not when the queue runs (after N has opened the name screen)
+        if (main.text_input && [...e.key].length === 1)
             queue.push({ k: "text", text: e.key });
     });
     window.addEventListener("keyup", (e) => {

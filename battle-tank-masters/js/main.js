@@ -23,7 +23,19 @@ export const hooks = {
     quit: (_record) => { },
     /** GET UPDATE (desktop builds only - never offered in the browser). */
     open_download_page: () => { },
+    /** Typing switched on/off (pygame.key.start/stop_text_input). */
+    text_input: (_on) => { },
 };
+/** Whether typed text counts (main.py's start/stop_text_input): on at
+ *  launch and when a run is abandoned to the name screen, off once the
+ *  name is done. Platforms check it when a key is TYPED - as SDL only
+ *  makes a TEXTINPUT event while text input is on - so the key that
+ *  opens the name screen (N on a menu) doesn't also type its letter. */
+export let text_input = true;
+function _set_text_input(on) {
+    text_input = on;
+    hooks.text_input(on);
+}
 const _MENU_STATES = ["START_SCREEN", "PAUSED", "STAGE_CLEAR", "GAME_OVER", "WIN"];
 const _RUN_STATES = ["PLAYING", "PAUSED", "STAGE_CLEAR", "GAME_OVER", "WIN"];
 /** Accelerator letter -> key code (_HINT_KEYS). */
@@ -40,6 +52,7 @@ let _stick_nav = [0, 0];
 let _stick_nav_repeat_at = 0.0;
 /** A fresh start (tests). */
 export function reset_input_state() {
+    text_input = true;
     _remap_return_state = "START_SCREEN";
     remap_index = 0;
     menu_index = 0;
@@ -59,6 +72,7 @@ function _abandon_run_to_title(record = true) {
         game.record_score_on_quit();
     game.full_restart_to_title();
     menu_background.reset();
+    _set_text_input(true);
 }
 function _handle_remap_key(code) {
     if (code === "Escape") {
@@ -198,6 +212,7 @@ function _finish_name() {
         g.name_len = g.player_name.length;
     }
     g.state = "START_SCREEN";
+    _set_text_input(false);
 }
 export function tap(x, y) {
     const h = hits.find(x, y);
@@ -224,6 +239,8 @@ export function tap(x, y) {
         game.g.name_entry_cursor_row = h.a;
         game.g.name_entry_cursor_col = h.b;
         game.name_entry_confirm_cell();
+        if (game.g.state === "START_SCREEN")
+            _set_text_input(false); // the DONE cell
     }
 }
 function _apply_stick_nav(s, dx, dy) {
@@ -327,8 +344,11 @@ export function button_down(b) {
             game.name_entry_move_cursor(0, -1);
         else if (b === "DPAD_RIGHT")
             game.name_entry_move_cursor(0, 1);
-        else if (b === "A")
+        else if (b === "A") {
             game.name_entry_confirm_cell();
+            if (game.g.state === "START_SCREEN")
+                _set_text_input(false); // the DONE cell
+        }
         return;
     }
     if (state === "PLAYING") {
