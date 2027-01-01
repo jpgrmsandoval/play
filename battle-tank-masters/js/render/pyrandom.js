@@ -9,64 +9,73 @@ const N = 624;
 const M = 397;
 export class PyRandom {
     mt = new Uint32Array(N);
-    mti = N + 1;
+    mti = N;
+    /** Words of the current round already twisted (the twist runs only as
+     *  far as words are used - same words, same order, less work). */
+    done = N;
     /** random.Random(seed) for 0 <= seed < 2**32 (the floor's seeds). */
     constructor(seed) {
-        this.initByArray([seed >>> 0]);
+        this.initBySeed(seed >>> 0);
     }
-    initGenrand(s) {
-        const mt = this.mt;
+    /** init_genrand(19650218): the same for every seed, so made once. */
+    static base = null;
+    static initGenrand(s) {
+        const mt = new Uint32Array(N);
         mt[0] = s >>> 0;
         for (let i = 1; i < N; i++) {
             const prev = mt[i - 1] ^ (mt[i - 1] >>> 30);
             mt[i] = (Math.imul(1812433253, prev) + i) >>> 0;
         }
-        this.mti = N;
+        return mt;
     }
-    initByArray(key) {
+    /** init_by_array([seed]) - CPython's seeding for one 32-bit word,
+     *  with the loops' wrap-arounds written out. */
+    initBySeed(seed) {
         const mt = this.mt;
-        this.initGenrand(19650218);
-        let i = 1;
-        let j = 0;
-        for (let k = Math.max(N, key.length); k; k--) {
-            const prev = mt[i - 1] ^ (mt[i - 1] >>> 30);
-            mt[i] = ((mt[i] ^ Math.imul(prev, 1664525)) + key[j] + j) >>> 0;
-            i++;
-            j++;
-            if (i >= N) {
-                mt[0] = mt[N - 1];
-                i = 1;
-            }
-            if (j >= key.length)
-                j = 0;
+        mt.set((PyRandom.base ??= PyRandom.initGenrand(19650218)));
+        let v = mt[0];
+        for (let i = 1; i < N; i++) {
+            v = ((mt[i] ^ Math.imul(v ^ (v >>> 30), 1664525)) + seed) >>> 0;
+            mt[i] = v;
         }
-        for (let k = N - 1; k; k--) {
-            const prev = mt[i - 1] ^ (mt[i - 1] >>> 30);
-            mt[i] = ((mt[i] ^ Math.imul(prev, 1566083941)) - i) >>> 0;
-            i++;
-            if (i >= N) {
-                mt[0] = mt[N - 1];
-                i = 1;
-            }
+        mt[0] = v;
+        v = ((mt[1] ^ Math.imul(v ^ (v >>> 30), 1664525)) + seed) >>> 0;
+        mt[1] = v;
+        for (let i = 2; i < N; i++) {
+            v = ((mt[i] ^ Math.imul(v ^ (v >>> 30), 1566083941)) - i) >>> 0;
+            mt[i] = v;
         }
+        mt[0] = v;
+        mt[1] = ((mt[1] ^ Math.imul(v ^ (v >>> 30), 1566083941)) - 1) >>> 0;
         mt[0] = 0x80000000;
+    }
+    /** MT19937's twist for words [done, upTo), in the usual order. */
+    twist(upTo) {
+        const mt = this.mt;
+        let kk = this.done;
+        for (; kk < upTo && kk < N - M; kk++) {
+            const y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+            mt[kk] = mt[kk + M] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
+        }
+        for (; kk < upTo && kk < N - 1; kk++) {
+            const y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+            mt[kk] = mt[kk + (M - N)] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
+        }
+        if (kk < upTo) {
+            const y = (mt[N - 1] & 0x80000000) | (mt[0] & 0x7fffffff);
+            mt[N - 1] = mt[M - 1] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
+            kk = N;
+        }
+        this.done = kk;
     }
     genrandUint32() {
         const mt = this.mt;
         if (this.mti >= N) {
-            let kk = 0;
-            for (; kk < N - M; kk++) {
-                const y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
-                mt[kk] = mt[kk + M] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
-            }
-            for (; kk < N - 1; kk++) {
-                const y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
-                mt[kk] = mt[kk + (M - N)] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
-            }
-            const y = (mt[N - 1] & 0x80000000) | (mt[0] & 0x7fffffff);
-            mt[N - 1] = mt[M - 1] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
             this.mti = 0;
+            this.done = 0;
         }
+        if (this.mti >= this.done)
+            this.twist(Math.min(this.mti + 16, N));
         let y = mt[this.mti++];
         y ^= y >>> 11;
         y ^= (y << 7) & 0x9d2c5680;

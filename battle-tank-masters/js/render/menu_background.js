@@ -10,7 +10,7 @@ import { floorDivFloat, modFloat, pyInt, pyRound } from "../sim/pymath.js";
 import { Mulberry32 } from "../sim/rng.js";
 import { draw_tile } from "./level.js";
 import * as sprite from "./sprite.js";
-import { BLEND_RGB_MULT, Surface, blit, fill, grayscale } from "./surface.js";
+import { Surface } from "./surface.js";
 export const COLS = Math.ceil(config.WINDOW_W / config.TILE);
 export const ROWS = Math.floor(config.WINDOW_H / config.TILE);
 const _OFFSET_X = Math.floor((config.WINDOW_W - COLS * config.TILE) / 2);
@@ -162,12 +162,41 @@ export function build() {
         for (let c = 0; c < COLS; c++)
             draw_tile(bg, { x: c * T, y: r * T, w: T, h: T }, grid[r][c], r, c);
     }
-    const gray = grayscale(bg);
-    gray.alpha = pyRound(255 * (1 - _SCENE_SAT));
-    blit(bg, gray, 0, 0);
-    const dim = pyRound(255 * _SCENE_DIM);
-    fill(bg, [dim, dim, dim], null, BLEND_RGB_MULT);
+    _mute_scene(bg, pyRound(255 * (1 - _SCENE_SAT)), pyRound(255 * _SCENE_DIM));
     _static_bg = bg;
+}
+/** The Python code's three passes in one:
+ *    gray = grayscale(bg); gray.set_alpha(a); bg.blit(gray, (0, 0))
+ *    bg.fill((dim, dim, dim), special_flags=BLEND_RGB_MULT)
+ *  Each pixel's result depends only on its own colour, and the scene has
+ *  few colours, so each colour is worked out once (same formulas as
+ *  surface.ts's grayscale, opaque set_alpha blit and MULT fill). */
+function _mute_scene(bg, a, dim) {
+    const words = bg.words;
+    const one = new Uint32Array(1);
+    const ch = new Uint8Array(one.buffer);
+    const done = new Map();
+    let last_in = -1;
+    let last_out = 0;
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (w !== last_in) {
+            let out = done.get(w);
+            if (out === undefined) {
+                one[0] = w;
+                const v = Math.trunc(ch[0] * 0.299 + ch[1] * 0.587 + ch[2] * 0.114);
+                for (let k = 0; k < 3; k++) {
+                    const d = ch[k];
+                    ch[k] = ((d + (((v - d) * a) >> 8)) * dim + 255) >> 8;
+                }
+                out = one[0];
+                done.set(w, out);
+            }
+            last_in = w;
+            last_out = out;
+        }
+        words[i] = last_out;
+    }
 }
 function _viable_directions(w) {
     const out = [];

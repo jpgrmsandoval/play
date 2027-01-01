@@ -6,6 +6,7 @@ import * as config from "../sim/config.js";
 import { TileType } from "../sim/enums.js";
 import * as level from "../sim/level.js";
 import * as draw from "./draw.js";
+import { FLOOR_TABLE, FLOOR_TABLE_COLS, FLOOR_TABLE_ROWS } from "./floor_table.js";
 import { PyRandom } from "./pyrandom.js";
 import { Surface, blit, fill } from "./surface.js";
 const _TILE_COLORS = {
@@ -87,28 +88,65 @@ function _draw_steel(s, r, strike_dir) {
     if (strike_dir !== null)
         blit(s, _damage_overlay(strike_dir), r.x, r.y);
 }
-function _draw_floor(s, r, row, col) {
+const _FLOOR_SHADES = [_FLOOR_MOSS_A, _FLOOR_MOSS_B, _FLOOR_GRAVEL_LIGHT, _FLOOR_GRAVEL_DARK];
+/** Cell (row, col)'s moss and gravel specks in drawing order - exactly
+ *  what Python draws from random.Random((row*1000+col)*2654435761 %
+ *  2**32). Each packed as x | y << 5 | (size - 1) << 10 | shade << 12
+ *  (x, y from the cell's corner; shade indexes _FLOOR_SHADES). */
+export function floor_specks(row, col) {
     const T = config.TILE;
-    draw.rect(s, _FLOOR_FILL, r);
+    const out = [];
+    const speck = (x, y, sz, shade) => {
+        out.push(x | (y << 5) | ((sz - 1) << 10) | (shade << 12));
+    };
     // (row*1000+col)*2654435761 stays below 2**53: exact in a double.
     const rnd = new PyRandom(((row * 1000 + col) * 2654435761) % 2 ** 32);
     if (rnd.random() < 0.38) {
-        const clump_x = r.x + rnd.randint(4, T - 8);
-        const clump_y = r.y + rnd.randint(4, T - 8);
+        const clump_x = rnd.randint(4, T - 8);
+        const clump_y = rnd.randint(4, T - 8);
         for (let n = rnd.randint(3, 6); n > 0; n--) {
             const dx = rnd.randint(-4, 4);
             const dy = rnd.randint(-4, 4);
             const sz = rnd.randint(2, 3);
-            const shade = rnd.random() < 0.6 ? _FLOOR_MOSS_A : _FLOOR_MOSS_B;
-            draw.rect(s, shade, { x: clump_x + dx, y: clump_y + dy, w: sz, h: sz });
+            speck(clump_x + dx, clump_y + dy, sz, rnd.random() < 0.6 ? 0 : 1);
         }
     }
     for (let n = rnd.randint(3, 5); n > 0; n--) {
-        const sx = r.x + rnd.randint(2, T - 4);
-        const sy = r.y + rnd.randint(2, T - 4);
+        const sx = rnd.randint(2, T - 4);
+        const sy = rnd.randint(2, T - 4);
         const sz = rnd.randint(1, 3);
-        const shade = rnd.random() < 0.5 ? _FLOOR_GRAVEL_LIGHT : _FLOOR_GRAVEL_DARK;
-        draw.rect(s, shade, { x: sx, y: sy, w: sz, h: sz });
+        speck(sx, sy, sz, rnd.random() < 0.5 ? 2 : 3);
+    }
+    return out;
+}
+/** Where each cell's run starts in FLOOR_TABLE (its count, then specks). */
+let _table_start = null;
+function _draw_floor(s, r, row, col) {
+    draw.rect(s, _FLOOR_FILL, r);
+    // The cells the game draws come precomputed (floor_table.ts): seeding a
+    // Mersenne Twister per cell took 230 ms of QuickJS's start-up.
+    let list;
+    let i = 0;
+    let end;
+    if (row >= 0 && col >= 0 && row < FLOOR_TABLE_ROWS && col < FLOOR_TABLE_COLS) {
+        if (!_table_start) {
+            _table_start = new Int32Array(FLOOR_TABLE_ROWS * FLOOR_TABLE_COLS);
+            for (let k = 0, at = 0; k < _table_start.length; k++, at += FLOOR_TABLE[at] + 1)
+                _table_start[k] = at;
+        }
+        list = FLOOR_TABLE;
+        i = _table_start[row * FLOOR_TABLE_COLS + col];
+        end = i + 1 + FLOOR_TABLE[i];
+        i++;
+    }
+    else {
+        list = floor_specks(row, col);
+        end = list.length;
+    }
+    for (; i < end; i++) {
+        const v = list[i];
+        const sz = ((v >> 10) & 3) + 1;
+        draw.rect(s, _FLOOR_SHADES[v >> 12], { x: r.x + (v & 31), y: r.y + ((v >> 5) & 31), w: sz, h: sz });
     }
     const right = r.x + r.w;
     const bottom = r.y + r.h;
@@ -117,6 +155,31 @@ function _draw_floor(s, r, row, col) {
     draw.line(s, _FLOOR_BEVEL_DARK, [r.x, bottom - 1], [right - 1, bottom - 1], 1);
     draw.line(s, _FLOOR_BEVEL_DARK, [right - 1, r.y], [right - 1, bottom - 1], 1);
 }
+// Each cell's floor art is a pure function of (row, col) and stays
+// inside its cell, so it is drawn once per cell (the backdrop's grid, the
+// bigger one) and copied after that: a new map, or the backdrop after it,
+// then costs a copy instead of the drawing (a 350 ms stall in QuickJS at
+// every round start - CLAUDE.md §3 rule 6, §30's floor cache extended to
+// the whole process).
+export const FLOOR_COLS = Math.max(config.COLS, Math.ceil(config.WINDOW_W / config.TILE));
+export const FLOOR_ROWS = Math.max(config.ROWS, Math.floor(config.WINDOW_H / config.TILE));
+let _floor = null;
+const _floor_drawn = new Uint8Array(FLOOR_COLS * FLOOR_ROWS);
+function _floor_cell(s, r, row, col) {
+    const T = config.TILE;
+    if (r.w !== T || r.h !== T || row < 0 || col < 0 || row >= FLOOR_ROWS || col >= FLOOR_COLS) {
+        _draw_floor(s, r, row, col);
+        return;
+    }
+    _floor ??= new Surface(FLOOR_COLS * T, FLOOR_ROWS * T, false);
+    const k = row * FLOOR_COLS + col;
+    const cell = { x: col * T, y: row * T, w: T, h: T };
+    if (!_floor_drawn[k]) {
+        _draw_floor(_floor, cell, row, col);
+        _floor_drawn[k] = 1;
+    }
+    blit(s, _floor, r.x, r.y, cell);
+}
 /** level.draw_tile onto a software surface. */
 export function draw_tile(s, r, tile, row, col, strike_dir = null) {
     if (tile === TileType.BRICK)
@@ -124,7 +187,7 @@ export function draw_tile(s, r, tile, row, col, strike_dir = null) {
     else if (tile === TileType.STEEL)
         _draw_steel(s, r, strike_dir);
     else if (tile === TileType.EMPTY)
-        _draw_floor(s, r, row, col);
+        _floor_cell(s, r, row, col);
     else {
         const colors = _TILE_COLORS[tile];
         if (colors) {

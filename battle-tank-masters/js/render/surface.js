@@ -9,6 +9,10 @@
 // Images are built once with these and cached (sprites, tiles, badges,
 // cards, overlays), as the Python game does (§30); the browser then
 // draws the cached images with the canvas.
+/** A pixel word with only the alpha byte set (either byte order). */
+const _OPAQUE = new Uint32Array(new Uint8Array([0, 0, 0, 255]).buffer)[0];
+const _c32 = new Uint32Array(1);
+const _c8 = new Uint8ClampedArray(_c32.buffer);
 export class Surface {
     w;
     h;
@@ -16,6 +20,8 @@ export class Surface {
      *  alpha byte is 255 and drawing ignores a colour's alpha. */
     srcAlpha;
     px;
+    /** The same pixels as one 32-bit word each (byte order as px). */
+    words;
     /** set_alpha(); null = never set. */
     alpha = null;
     constructor(w, h, srcAlpha = false) {
@@ -23,9 +29,9 @@ export class Surface {
         this.h = h;
         this.srcAlpha = srcAlpha;
         this.px = new Uint8ClampedArray(w * h * 4);
+        this.words = new Uint32Array(this.px.buffer);
         if (!srcAlpha)
-            for (let i = 3; i < this.px.length; i += 4)
-                this.px[i] = 255;
+            this.words.fill(_OPAQUE); // alpha bytes 255
     }
 }
 /** The four bytes a colour writes into `s` (pygame's map_rgb). */
@@ -59,13 +65,13 @@ export function hline(s, x1, y, x2, c) {
         x2 = s.w - 1;
     if (x2 < 0 || x1 >= s.w)
         return;
-    const p = s.px;
-    for (let i = (y * s.w + x1) * 4, end = (y * s.w + x2) * 4; i <= end; i += 4) {
-        p[i] = c[0];
-        p[i + 1] = c[1];
-        p[i + 2] = c[2];
-        p[i + 3] = c[3];
-    }
+    // one native fill of whole pixels; the clamped scratch turns the
+    // colour into bytes exactly as writing it into s.px would
+    _c8[0] = c[0];
+    _c8[1] = c[1];
+    _c8[2] = c[2];
+    _c8[3] = c[3];
+    s.words.fill(_c32[0], y * s.w + x1, y * s.w + x2 + 1);
 }
 export const BLEND_RGB_MULT = 1;
 export const BLEND_RGBA_MULT = 2;
