@@ -13,9 +13,10 @@ import * as hits from "./hits.js";
 import * as menu_background from "./menu_background.js";
 import * as menu_widget from "./menu_widget.js";
 /** update_check's result, set by the platform layer: a newer version
- *  string, and whether to add the "SUDO APT UPGRADE" line (Python: not
- *  a Windows install). */
-export const update_status = { newer_version: null, apt_hint: false };
+ *  string, and the line under the notice that says how to update (the
+ *  desktop host picks it per package format; null = none, as on Windows,
+ *  which offers GET UPDATE instead). */
+export const update_status = { newer_version: null, hint: null };
 const _TITLE_LINE_1 = "BATTLE TANK MASTERS";
 const _TITLE_LINE_2 = "DEFENDER OF THE ELEMENTS";
 const _TITLE_SIZE = 34;
@@ -318,8 +319,8 @@ export function render_start_screen(t, now, menu_index) {
     if (update_status.newer_version !== null) {
         title_lines.push([`UPDATE AVAILABLE: v${update_status.newer_version}`, 16, [90, 220, 255]]);
         title_gaps.push(38);
-        if (update_status.apt_hint) {
-            title_lines.push(["UPDATE WITH: SUDO APT UPGRADE", 14, [140, 140, 150]]);
+        if (update_status.hint !== null) {
+            title_lines.push([update_status.hint, 14, [140, 140, 150]]);
             title_gaps.push(22);
         }
     }
